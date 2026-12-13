@@ -12,17 +12,21 @@ function indicator(el, on) {
 
 async function loadSettings() {
   try {
-    const r = await fetch('/api/settings', { cache: 'no-store' });
-    if (!r.ok) throw new Error('Could not load settings');
-    settings = await r.json();
-  } catch (e) {
-    console.warn(e);
+    const response = await fetch('/api/settings', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not load settings');
+    settings = await response.json();
+  } catch (error) {
+    console.warn(error);
   }
+
   try {
-    const d = await fetch('/api/dashboard', { cache: 'no-store' });
-    const j = await d.json();
-    historyEnabled = !!(j.history && j.history.enabled);
-  } catch (e) {}
+    const response = await fetch('/api/dashboard', { cache: 'no-store' });
+    const data = await response.json();
+    historyEnabled = !!(data.history && data.history.enabled);
+  } catch (error) {
+    // The dashboard module reports the connection error separately.
+  }
+
   updateIndicators();
   updateHistoryLabel();
 }
@@ -56,166 +60,145 @@ async function postSettings(extra) {
     gateway: settings.gateway || '0.0.0.0',
     subnet: settings.subnet || '255.255.255.0',
     dns: settings.dns || '0.0.0.0',
-    mqtt_enabled: settings.mqtt_enabled ? 'on' : 'off',
-    homewizard_enabled: settings.homewizard_enabled ? 'on' : 'off',
-    api_enabled: settings.api_enabled ? 'on' : 'off',
+    mqtt_enabled: isEnabled(settings.mqtt_enabled) ? 'on' : 'off',
+    homewizard_enabled: isEnabled(settings.homewizard_enabled) ? 'on' : 'off',
+    api_enabled: isEnabled(settings.api_enabled) ? 'on' : 'off',
     ...extra
   });
-  const r = await fetch('/api/settings', {
+  const response = await fetch('/api/settings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body
   });
-  if (!r.ok) throw new Error(await r.text());
+  if (!response.ok) throw new Error(await response.text());
   await loadSettings();
 }
 
-// function openModal(id) { $(id).classList.add('open'); }
-// function closeModal(id) { $(id).classList.remove('open'); }
-// document.querySelectorAll('.modal').forEach(modal => {
-//   modal.addEventListener('click', ev => { if (ev.target === modal) closeModal(modal.id); });
-// });
+function openModal(id) {
+  $(id).classList.add('open');
+}
 
-// Communication submenu toggle
-// const commToggle = $('menu-communication');
-// const submenu = $('submenu-communication');
-// commToggle.addEventListener('click', ev => {
-//   if (submenu.contains(ev.target)) return; // clicking a submenu item must not toggle the submenu
-//   const expanded = commToggle.getAttribute('aria-expanded') === 'true';
-//   commToggle.setAttribute('aria-expanded', String(!expanded));
-//   submenu.hidden = expanded;
-// });
+function closeModal(id) {
+  $(id).classList.remove('open');
+}
 
-// Configure WiFi -> open configure page inside a modal
-// $('menu-configure-wifi').addEventListener('click', () => {
-//   $('configure-iframe').src = '/configure';
-//   openModal('configure-modal');
-// });
-// $('configure-modal-close').addEventListener('click', () => {
-//   closeModal('configure-modal');
-//   $('configure-iframe').src = 'about:blank';
-// });
+document.querySelectorAll('.modal').forEach(modal => {
+  modal.addEventListener('click', event => {
+    if (event.target === modal) closeModal(modal.id);
+  });
+});
 
-// // Reboot
-// $('menu-reboot').addEventListener('click', () => openModal('reboot-modal'));
-// $('menu-ota').addEventListener('click', () => {
-//   $('ota-iframe').src = '/ota';
-//   openModal('ota-modal');
-// });
-// $('ota-modal-close').addEventListener('click', () => {
-//   closeModal('ota-modal');
-//   $('ota-iframe').src = 'about:blank';
-// });
-// $('modal-reboot').addEventListener('click', async () => {
-//   if (!confirm('Reboot the P1 meter now?')) return;
-//   try {
-//     await fetch('/api/reboot', { method: 'POST' });
-//     const overlay = $('modal-reboot-overlay');
-//     overlay.hidden = false;
-//     const retry = async () => {
-//       try {
-//         const q = await fetch('/', { cache: 'no-store' });
-//         if (q.ok) { location.reload(); return }
-//       } catch (e) {}
-//       setTimeout(retry, 2000);
-//     };
-//     setTimeout(retry, 10000);
-//   } catch (e) { $('modal-reboot-status').textContent = e.message; }
-// });
+// Sign out.
+$('logout').addEventListener('click', async () => {
+  const button = $('logout');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/logout', { method: 'POST' });
+    if (!response.ok) throw new Error('Could not sign out.');
+    window.close();
+    if (!window.closed) {
+      document.body.innerHTML = '<main style="margin:48px auto;padding:24px;max-width:520px;font-family:system-ui,sans-serif;color:#14231d"><h1>Signed out</h1><p>Your setup session has ended. You can close this tab.</p></main>';
+    }
+  } catch (error) {
+    button.disabled = false;
+    window.alert(error.message);
+  }
+});
 
-// Factory reset
-// $('menu-factory-reset').addEventListener('click', () => openModal('factory-reset-modal'));
-// $('modal-factory-reset').addEventListener('click', async () => {
-//   if (!confirm('Erase all saved settings and restart?')) return;
-//   try {
-//     await fetch('/api/factory-reset', { method: 'POST' });
-//     const overlay = $('modal-factory-reset-overlay');
-//     overlay.hidden = false;
-//     const retry = async () => {
-//       try {
-//         const q = await fetch('/', { cache: 'no-store' });
-//         if (q.ok) { location.reload(); return }
-//       } catch (e) {}
-//       setTimeout(retry, 2000);
-//     };
-//     setTimeout(retry, 10000);
-//   } catch (e) { $('modal-factory-reset-status').textContent = e.message; }
-// });
+// Mobile menu and communication submenu.
+const hamburger = $('hamburger-btn');
+const dropdown = $('mobile-dropdown');
+if (hamburger && dropdown) {
+  hamburger.addEventListener('click', () => {
+    dropdown.hidden = !dropdown.hidden;
+    hamburger.setAttribute('aria-expanded', dropdown.hidden ? 'false' : 'true');
+  });
+  document.addEventListener('click', event => {
+    if (!hamburger.contains(event.target) && !dropdown.contains(event.target)) {
+      dropdown.hidden = true;
+      hamburger.setAttribute('aria-expanded', 'false');
+    }
+  });
+}
 
-// Change Password
-// $('menu-password').addEventListener('click', () => openModal('password-modal'));
-// $('modal-password-cancel').addEventListener('click', () => closeModal('password-modal'));
-// $('modal-password-save').addEventListener('click', async () => {
-//   const p = $('modal-password-input').value;
-//   const c = $('modal-confirm').value;
-//   const s = $('modal-password-status');
-//   s.className = 'status';
-//   if (p !== c) { s.className = 'status error'; s.textContent = 'The passwords do not match.'; return }
-//   if (!/^[\x20-\x7e]{8,63}$/.test(p)) { s.className = 'status error'; s.textContent = 'Use 8 to 63 printable ASCII characters.'; return }
-//   s.textContent = 'Saving…';
-//   try {
-//     await fetch('/api/setup-password', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ password: p }) });
-//     const overlay = $('modal-password-overlay');
-//     overlay.hidden = false;
-//     const retry = async () => {
-//       try {
-//         const q = await fetch('/', { cache: 'no-store' });
-//         if (q.ok) { location.reload(); return }
-//       } catch (e) {}
-//       setTimeout(retry, 2000);
-//     };
-//     setTimeout(retry, 10000);
-//   } catch (e) { s.className = 'status error'; s.textContent = e.message; }
-// });
+const commToggle = $('menu-communication');
+const submenu = $('submenu-communication');
+commToggle.addEventListener('click', event => {
+  if (submenu.contains(event.target)) return;
+  const expanded = commToggle.getAttribute('aria-expanded') === 'true';
+  commToggle.setAttribute('aria-expanded', String(!expanded));
+  submenu.hidden = expanded;
+});
 
-// ESPHome API toggle
+// Load menu pages into the generic modal.
+document.querySelectorAll('.menu-item[data-modal]').forEach(item => {
+  item.addEventListener('click', async event => {
+    event.preventDefault();
+    const url = item.getAttribute('data-modal');
+    const title = item.getAttribute('data-modal-title') ?? '';
+    const subtitle = item.getAttribute('data-modal-subtitle') ?? '';
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      showGenericModal(await response.text(), title, subtitle);
+    } catch (error) {
+      console.error('Failed to load menu page:', error);
+    }
+  });
+});
+
+function showGenericModal(content, title, subtitle) {
+  $('modal-title').innerHTML = title;
+  $('modal-subtitle').innerHTML = subtitle;
+  $('generic-modal').classList.add('open');
+  const documentFragment = new DOMParser().parseFromString(content, 'text/html');
+  $('modal-content').innerHTML = documentFragment.body.innerHTML;
+  documentFragment.querySelectorAll('style').forEach(style => {
+    const clone = document.createElement('style');
+    clone.textContent = style.textContent;
+    $('modal-content').appendChild(clone);
+  });
+  executeScripts($('modal-content'));
+}
+
+$('modal-close').addEventListener('click', () => closeModal('generic-modal'));
+
+function executeScripts(container) {
+  container.querySelectorAll('script:not([src])').forEach(oldScript => {
+    const script = document.createElement('script');
+    Array.from(oldScript.attributes).forEach(attribute => {
+      if (attribute.name !== 'src') script.setAttribute(attribute.name, attribute.value);
+    });
+    script.textContent = oldScript.textContent;
+    oldScript.parentNode.replaceChild(script, oldScript);
+  });
+  container.querySelectorAll('script[src]').forEach(oldScript => {
+    const script = document.createElement('script');
+    Array.from(oldScript.attributes).forEach(attribute => script.setAttribute(attribute.name, attribute.value));
+    oldScript.parentNode.replaceChild(script, oldScript);
+  });
+}
+
+// Communication toggles.
 $('menu-api').addEventListener('click', async () => {
   pendingApi = !isEnabled(settings.api_enabled);
   try {
     await postSettings({ api_enabled: pendingApi ? 'on' : 'off' });
-  } catch (e) { alert('Could not change ESPHome Native API: ' + e.message); }
+  } catch (error) {
+    alert('Could not change ESPHome Native API: ' + error.message);
+  }
 });
 
-// HomeWizzard toggle
 $('menu-homewizard').addEventListener('click', async () => {
   pendingHomewizard = !isEnabled(settings.homewizard_enabled);
   try {
     await postSettings({ homewizard_enabled: pendingHomewizard ? 'on' : 'off' });
-  } catch (e) { alert('Could not change HomeWizzard: ' + e.message); }
+  } catch (error) {
+    alert('Could not change HomeWizzard: ' + error.message);
+  }
 });
 
-// MQTT -> open configure-mqtt modal
-// let mqttModalOpen = false;
-// $('menu-mqtt').addEventListener('click', () => {
-//   $('mqtt-broker').value = settings.mqtt_broker || '';
-//   $('mqtt-port').value = settings.mqtt_port || 1883;
-//   $('mqtt-username').value = settings.mqtt_username || '';
-//   $('mqtt-password').value = settings.mqtt_password || '';
-//   $('mqtt-enabled').checked = isEnabled(settings.mqtt_enabled);
-//   $('mqtt-status').textContent = '';
-//   openModal('configure-mqtt-modal');
-//   mqttModalOpen = true;
-// });
-// $('mqtt-cancel').addEventListener('click', () => { closeModal('configure-mqtt-modal'); mqttModalOpen = false; });
-// $('mqtt-save').addEventListener('click', async () => {
-//   const s = $('mqtt-status');
-//   const enabled = $('mqtt-enabled').checked;
-//   const broker = $('mqtt-broker').value.trim();
-//   if (enabled && !broker) { s.textContent = 'Enter an MQTT broker host when enabling MQTT.'; return }
-//   try {
-//     await postSettings({
-//       mqtt_enabled: enabled ? 'on' : 'off',
-//       mqtt_broker: broker,
-//       mqtt_port: $('mqtt-port').value || 1883,
-//       mqtt_username: $('mqtt-username').value,
-//       mqtt_password: $('mqtt-password').value
-//     });
-//     closeModal('configure-mqtt-modal');
-//     mqttModalOpen = false;
-//   } catch (e) { s.textContent = e.message; }
-// });
-
-// Enable / Disable History
+// On-device history.
 $('menu-history').addEventListener('click', () => {
   $('history-modal-title').textContent = historyEnabled ? 'Disable On-Device History?' : 'Enable On-Device History?';
   $('history-modal-text').textContent = historyEnabled
@@ -223,6 +206,7 @@ $('menu-history').addEventListener('click', () => {
     : 'This writes history to flash every 30 minutes using alternating files. This can reduce the device flash lifespan over time.';
   openModal('history-modal');
 });
+
 $('history-cancel').addEventListener('click', () => closeModal('history-modal'));
 $('history-confirm').addEventListener('click', async () => {
   try {
@@ -234,18 +218,9 @@ $('history-confirm').addEventListener('click', async () => {
     if (!response.ok) throw new Error(await response.text());
     closeModal('history-modal');
     await loadSettings();
-  } catch (e) { alert('Could not change history setting: ' + e.message); }
+  } catch (error) {
+    alert('Could not change history setting: ' + error.message);
+  }
 });
-
-// // Logout
-// $('logout').addEventListener('click', async () => {
-//   const b = $('logout'); b.disabled = true;
-//   try {
-//     const r = await fetch('/api/logout', { method: 'POST' });
-//     if (!r.ok) throw new Error('Could not sign out.');
-//     window.close();
-//     if (!window.closed) document.body.innerHTML = '<main style="margin:48px auto;padding:24px;max-width:520px;font-family:system-ui,sans-serif;color:#14231d"><h1>Signed out</h1><p>Your setup session has ended. You can close this tab.</p></main>';
-//   } catch (e) { b.disabled = false; window.alert(e.message); }
-// });
 
 loadSettings();

@@ -1,191 +1,207 @@
+// Shared DOM lookup used by the menu and dashboard modules.
 const $ = id => document.getElementById(id);
-$('logout').addEventListener('click', async () => {
-    const button = $('logout');
-    button.disabled = true;
-    try {
-        const response = await fetch('/api/logout', {
-            method: 'POST'
-        });
-        if (!response.ok) throw new Error('Could not sign out.');
-        window.close();
-        if (!window.closed) document.body.innerHTML = '<main style="margin:48px auto;padding:24px;max-width:520px;font-family:system-ui,sans-serif;color:#14231d"><h1>Signed out</h1><p>Your setup session has ended. You can close this tab.</p></main>'
-    } catch (error) {
-        button.disabled = false;
-        window.alert(error.message)
+const groups = {
+  power: [
+      ['Power Consumed', 'W'],
+      ['Power Returned', 'W']
+  ],
+  energy: [],
+  phase: [],
+  quality: [
+      ['Short Power Outages', 'Counter'],
+      ['Long Power Outages', 'Counter'],
+      ['Short Power Drops Phase 1', 'Counter'],
+      ['Short Power Peaks Phase 1', 'Counter']
+  ]
+};
+const texts = ['P1 Meter ID', 'P1 Version', 'Actual Tariff Group'];
+const values = {};
+let sensorData = [], textData = [];
+const safe = s => String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+} [c]));
+
+function idFor(prefix, name) {
+    return prefix + '-' + String(name).replace(/[^a-z0-9]+/gi, '-').toLowerCase()
+}
+
+function available(name) {
+    const item = sensorData.find(x => x.name === name);
+    return item && item.has_state && Number.isFinite(Number(item.value))
+}
+
+function firstAvailable(names) {
+    return names.find(available)
+}
+
+function addIfAvailable(list, name, unit, title) {
+    if (available(name)) list.push([name, unit, title || name])
+}
+
+function unitFor(name) {
+    if (/^Power (Consumed|Returned)/.test(name)) return 'W';
+    if (/Reactive Power/.test(name)) return 'kVAr';
+    if (/Apparent Power/.test(name)) return 'kVA';
+    if (/Demand/.test(name)) return 'kW';
+    if (/Power Factor/.test(name)) return '';
+    if (/Energy/.test(name)) return 'kWh';
+    if (/Gas Consumed/.test(name)) return name.includes('GJ') ? 'GJ' : 'm³';
+    if (/Water|Sub-meter/.test(name)) return 'm³';
+    if (/Current/.test(name)) return 'A';
+    if (/Voltage/.test(name)) return 'V';
+    if (/Frequency/.test(name)) return 'Hz';
+    if (/Factor/.test(name)) return '';
+    if (/Time|Period/.test(name)) return 's';
+    return 'value'
+}
+
+function displayValue(name, raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return String(raw);
+    if (name === 'Power Consumed' || name === 'Power Returned' || /^Power (Consumed|Returned) Phase/.test(name)) return String((n * 1000).toFixed(1));
+    return String(n)
+}
+
+function card(item) {
+    const name = item[0], unit = item[1], title = item[2] || name;
+    return `<article class="card"><h3>${safe(title)}</h3><div class="value">${safe(displayValue(name, itemValue(name)))} </div><div class="meta">${safe(unit || 'Counter')}</div></article>`
+}
+
+function itemValue(name) {
+    const item = sensorData.find(x => x.name === name);
+    return item ? item.value : ''
+}
+
+function info(name, value) {
+    return `<div class="info"><strong>${safe(name)}</strong><span>${safe(value || 'Unavailable')}</span></div>`
+}
+
+function buildMainGroups() {
+    groups.energy = [];
+    groups.phase = [];
+    addIfAvailable(groups.energy, 'Energy Consumed Tariff 1', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Consumed Tariff 2', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Consumed Tariff 3', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Consumed Tariff 4', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Returned Tariff 1', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Returned Tariff 2', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Returned Tariff 3', 'kWh');
+    addIfAvailable(groups.energy, 'Energy Returned Tariff 4', 'kWh');
+    const gas = firstAvailable(['Gas Consumed', 'Gas Consumed BE', 'Gas Consumed GJ']);
+    if (gas) addIfAvailable(groups.energy, gas, unitFor(gas), 'Gas Consumed');
+    for (let phase = 1; phase <= 3; phase++) {
+        [
+            ['Power Consumed Phase ' + phase, 'W'],
+            ['Power Returned Phase ' + phase, 'W'],
+            ['Current Phase ' + phase, 'A'],
+            ['Voltage Phase ' + phase, 'V']
+        ].forEach(x => addIfAvailable(groups.phase, x[0], x[1]));
     }
-});
-
-// ==== Hamburger‑menu toggle (added for the new UI) ==================================================
-const hamburger = $('hamburger-btn');
-const dropdown = $('mobile-dropdown');
-
-if (hamburger && dropdown) {
-    hamburger.addEventListener('click', () => {
-        dropdown.hidden = dropdown.hidden ? false : true;
-        hamburger.setAttribute('aria-expanded', dropdown.hidden ? 'false' : 'true');
-    });
-
-    // Close dropdown when clicking outside
-    document.addEventListener('click', (e) => {
-        const insideHamburger = hamburger.contains(e.target);
-        const insideDropdown = dropdown.contains(e.target);
-        if (insideHamburger === false && insideDropdown === false) {
-            dropdown.hidden = true;
-            hamburger.setAttribute('aria-expanded', 'false');
-        }
-    });
 }
 
-// Communication submenu toggle
-const commToggle = $('menu-communication');
-const submenu = $('submenu-communication');
-commToggle.addEventListener('click', ev => {
-    if (submenu.contains(ev.target)) return; // clicking a submenu item must not toggle the submenu
-    const expanded = commToggle.getAttribute('aria-expanded') === 'true';
-    commToggle.setAttribute('aria-expanded', String(!expanded));
-    submenu.hidden = expanded;
-});
-
-
-// ESPHome API toggle
-$('menu-api').addEventListener('click', async () => {
-  pendingApi = !isEnabled(settings.api_enabled);
-  try {
-    await postSettings({ api_enabled: pendingApi ? 'on' : 'off' });
-  } catch (e) { alert('Could not change ESPHome Native API: ' + e.message); }
-});
-
-// HomeWizzard toggle
-$('menu-homewizard').addEventListener('click', async () => {
-  pendingHomewizard = !isEnabled(settings.homewizard_enabled);
-  try {
-    await postSettings({ homewizard_enabled: pendingHomewizard ? 'on' : 'off' });
-  } catch (e) { alert('Could not change HomeWizzard: ' + e.message); }
-});
-
-// ==== Generic modal ==================================================
-const menuItemsWithModal = document.querySelectorAll('.menu-item[data-modal]');
-
-menuItemsWithModal.forEach(function(item) {
-    item.addEventListener('click', function(event) {
-        event.preventDefault();
-
-        const url = item.getAttribute('data-modal');
-        const title = item.getAttribute('data-modal-title') ?? '';
-        const subtitle = item.getAttribute('data-modal-subtitle') ?? '';
-
-        fetch(url)
-            .then(response => {
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                return response.text();
-            })
-            .then(html => {
-                showGenericModal(html, title, subtitle);
-            })
-            .catch(err => console.error('Failed to load:', err));
+function renderMain() {
+    buildMainGroups();
+    Object.entries(groups).forEach(([group, items]) => $(group + '-cards').innerHTML = items.length ? items.map(card).join('') : '<p class="hint">No current values available.</p>');
+    const infoNames = texts.filter(name => {
+        const x = textData.find(i => i.name === name);
+        return x && x.state
     });
-});
-
-function showGenericModal(content, title, subtitle) {
-    $('modal-title').innerHTML = title;
-    $('modal-subtitle').innerHTML = subtitle;
-    $('generic-modal').classList.add('open');
-
-    // The fetched HTML is a complete document. Only its <body> content belongs
-    // inside #modal-content; <head> (styles) is extracted and re-injected so
-    // page-specific CSS is applied within the modal.
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(content, 'text/html');
-    $('modal-content').innerHTML = doc.body.innerHTML;
-    Array.from(doc.querySelectorAll('style')).forEach(styleEl => {
-        const clone = document.createElement('style');
-        clone.textContent = styleEl.textContent;
-        $('modal-content').appendChild(clone);
-    });
-
-    executeScripts($('modal-content'));
+    $('info-cards').innerHTML = infoNames.length ? infoNames.map(name => {
+        const x = textData.find(i => i.name === name);
+        return info(name, x.state)
+    }).join('') : '<p class="hint">No meter metadata available.</p>'
 }
 
-$('modal-close').addEventListener('click', () => {
-    $('generic-modal').classList.remove('open')
-});
-$('generic-modal').addEventListener('click', event => {
-    if (event.target === $('generic-modal')) $('generic-modal').classList.remove('open')
-});
-
-// ==== Scripts ==================================================
-function executeScripts(container) {
-    // Re-create inline <script> elements so they execute in the main document.
-    // Scripts injected via innerHTML are inert by design.
-    const inlineScripts = Array.from(container.querySelectorAll('script:not([src])'));
-    inlineScripts.forEach(oldScript => {
-        const script = document.createElement('script');
-        Array.from(oldScript.attributes).forEach(attr => {
-            if (attr.name !== 'src') script.setAttribute(attr.name, attr.value);
-        });
-        script.textContent = oldScript.textContent;
-        oldScript.parentNode.replaceChild(script, oldScript);
-    });
-
-    // Re-create external <script src> elements so they load and execute.
-    const externalScripts = Array.from(container.querySelectorAll('script[src]'));
-    externalScripts.forEach(oldScript => {
-        const script = document.createElement('script');
-        Array.from(oldScript.attributes).forEach(attr => script.setAttribute(attr.name, attr.value));
-        oldScript.parentNode.replaceChild(script, oldScript);
-    });
+function category(name) {
+    if (/Tariff|Energy/.test(name)) return 'Energy and tariffs';
+    if (/Phase|Current|Voltage|Power Factor|Frequency|Power /.test(name)) return 'Electricity and phases';
+    if (/Gas|Water|Thermal|Sub-meter/.test(name)) return 'External meters';
+    if (/Failure|Outage|Drop|Peak|Sag|Swell/.test(name)) return 'Power quality and diagnostics';
+    return 'Other DSMR values'
 }
 
-/*function executeScripts(container) {
-    const scripts = Array.from(container.querySelectorAll('script'));
-
-    scripts.forEach(oldScript => {
-        const newScript = document.createElement('script');
-
-        // Copy all attributes (src, type, async, data-*, etc.)
-        Array.from(oldScript.attributes).forEach(attr => {
-            newScript.setAttribute(attr.name, attr.value);
-        });
-        // Copy inline content
-        newScript.textContent = oldScript.textContent;
-        // Replace the inert script with a live one
-        oldScript.parentNode.replaceChild(newScript, oldScript);
-    });
-}*/
-
-/*function aa (container, html){
-  const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    // Extract scripts
-    const scripts = Array.from(doc.querySelectorAll('script')).map(s => ({
-        src: s.src || null,
-        type: s.type || '',
-        text: s.textContent
+function renderDetails() {
+    const rows = [];
+    sensorData.filter(x => x.has_state).forEach(x => rows.push({
+        name: x.name,
+        value: displayValue(x.name, x.value),
+        unit: unitFor(x.name)
     }));
-    doc.querySelectorAll('script').forEach(s => s.remove());
-    // Extract styles
-    const styles = Array.from(doc.querySelectorAll('style')).map(s => s.textContent);
-    doc.querySelectorAll('style').forEach(s => s.remove());
-    // Insert content
-    const container = document.getElementById('modal-content');
-    container.innerHTML = doc.body.innerHTML;
-    // Inject styles
-    styles.forEach(css => {
-        const styleEl = document.createElement('style');
-        styleEl.textContent = css;
-        container.appendChild(styleEl);
-    });
+    textData.filter(x => x.state).forEach(x => rows.push({
+        name: x.name,
+        value: x.state,
+        unit: 'text'
+    }));
+    const grouped = {};
+    rows.forEach(x => (grouped[category(x.name)] ??= []).push(x));
+    $('details-content').innerHTML = Object.entries(grouped).sort().map(([group, items]) => `<section class="details-group"><h3>${safe(group)}</h3><div class="details-grid">${items.sort((a, b) => a.name.localeCompare(b.name)).map(x => `<div class="details-card"><strong>${safe(x.name)}</strong><span>${safe(x.value)}</span><small>${safe(x.unit)}</small></div>`).join('')}</div></section>`).join('') || '<p class="hint">No sensor currently has a valid value.</p>'
+}
 
-    // Execute scripts
-    scripts.forEach(s => {
-        const el = document.createElement('script');
-        if (s.type) el.type = s.type;
-        if (s.src) {
-            el.src = s.src;
-            document.body.appendChild(el);
-        } else {
-            el.textContent = s.text;
-            container.appendChild(el);
-        }
-    });
-}*/
+function renderChart(id, maxId, data, unit) {
+    const el = $(id), maxEl = $(maxId),
+        numbers = (data || []).map(v => typeof v === 'number' && Number.isFinite(v) ? v : null),
+        dailyMax = Math.max(0, ...numbers.filter(v => v != null));
+    el.innerHTML = numbers.map((value, hour) => {
+        const height = value == null || dailyMax === 0 ? 0 : Math.max(3, value / dailyMax * 100);
+        const label = value == null ? 'No data' : value.toFixed(3) + ' ' + unit;
+        return `<div class="bar-wrap" data-hour="${String(hour).padStart(2, '0')}" title="${String(hour).padStart(2, '0')}:00 — ${label}"><div class="bar${value == null ? ' empty' : ''}" style="height:${height}%"></div></div>`
+    }).join('');
+    maxEl.textContent = dailyMax ? dailyMax.toFixed(3) + ' ' + unit : 'No data'
+}
+
+function renderHistory(history) {
+    const enabled = !!(history && history.enabled);
+    $('history-graphs').hidden = !enabled;
+    if (!enabled) return;
+    renderChart('chart-consumed', 'chart-consumed-max', history.energy_consumed, 'kWh');
+    renderChart('chart-returned', 'chart-returned-max', history.energy_returned, 'kWh');
+    renderChart('chart-gas', 'chart-gas-max', history.gas_consumed, 'm³');
+    $('history-day').value = String(history.day_offset != null ? history.day_offset : 0)
+}
+async function load() {
+    try {
+        const day = $('history-day').value;
+        const response = await fetch('/api/dashboard?day=' + encodeURIComponent(day), {
+            cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Dashboard data unavailable');
+        const data = await response.json();
+        sensorData = data.sensors || [];
+        textData = data.text_sensors || [];
+        renderMain();
+        renderDetails();
+        window.lastHistory = data.history || {};
+        renderHistory(data.history);
+        const any = sensorData.some(x => x.has_state) || textData.some(x => x.state);
+        $('connection-status').textContent = any ? 'Live readings' : 'Waiting for P1 data';
+        $('status-dot').className = 'status-dot ' + (any ? 'live' : '');
+        $('notice').classList.remove('visible')
+    } catch (error) {
+        $('connection-status').textContent = 'Dashboard data unavailable';
+        $('status-dot').className = 'status-dot error';
+        $('notice').textContent = 'Could not read meter values. The device may be restarting or the P1 telegram is not available.';
+        $('notice').classList.add('visible')
+    }
+}
+$('details-button').addEventListener('click', () => {
+    $('details-modal').classList.add('open')
+});
+$('details-close').addEventListener('click', () => {
+    $('details-modal').classList.remove('open')
+});
+$('details-modal').addEventListener('click', event => {
+    if (event.target === $('details-modal')) $('details-modal').classList.remove('open')
+});
+$('refresh').addEventListener('click', async () => {
+    const button = $('refresh');
+    button.disabled = true;
+    await load();
+    button.disabled = false
+});
+$('history-day').addEventListener('change', load);
+load();
+setInterval(load, 10000);
